@@ -1,261 +1,135 @@
 # FibMesh
 
-**FibMesh** is a small research-oriented collection of scripts for generating cardiac meshes used in fibrosis simulations, with additional preprocessing for vascular and lymphatic point tagging.
+**Patient-specific cardiac mesh generation and rule-based myocardial microstructure reconstruction.**
 
-The project is built on top of [cardiac-geometriesx](https://github.com/ComputationalPhysiology/cardiac-geometriesx) and [DOLFINx](https://github.com/FEniCS/dolfinx), and is currently used to prepare meshes for the poromechanical and immune components of my PhD research on cardiac fibrosis.
+FibMesh is a Python-based research tool for generating anatomically realistic finite element meshes of the left ventricle (LV) from cardiac imaging-derived geometric models. It combines Gmsh and FEniCSx to produce tetrahedral meshes, anatomical boundary markers, harmonic cardiac coordinates, and myocardial fiber, sheet, and sheet-normal fields.
 
-> **Research code:** this repository contains utilities developed for a specific research workflow. It is not intended to replace `cardiac-geometriesx` or act as a general-purpose cardiac mesh generator.
+The project is designed for computational cardiac mechanics, poromechanics, anisotropic transport, and myocardial fibrosis modeling, without requiring `cardiac-geometriesx` at runtime.
 
 ## Features
 
-The current workflow can:
+- Reconstruction of curved Hermite geometries from Cardiac Atlas Project (CAP) EX files.
+- Conversion from prolate spheroidal to Cartesian coordinates.
+- Configurable tetrahedral mesh sizes and first- or second-order mesh geometry.
+- Multiple mesh resolutions generated from a common reference surface.
+- Anatomical markers for the myocardium, endocardium, epicardium, and base.
+- Harmonic transmural and apicobasal coordinates.
+- Rule-based fiber (`f0`), sheet (`s0`), and sheet-normal (`n0`) fields with configurable orientation angles.
+- Support for `P_1`, `P_2`, and `DG_0` microstructure spaces.
+- Mesh quality checks, checkpoint readback, and ParaView visualization outputs.
+- A standalone `Geometry` loader inspired by the `cardiac-geometriesx` interface.
 
-- generate a left-ventricular ellipsoidal mesh using `cardiac-geometriesx`;
-- generate myocardial fiber fields in a `P1` space;
-- generate AHA regions through the underlying `cardiac-geometriesx` workflow;
-- randomly select disjoint sets of mesh vertices representing blood and lymphatic vessels;
-- control the vascular fractions and random seed from the command line;
-- generate MPI-consistent vessel selections using global vertex indices;
-- store vessel information as 0D `dolfinx.mesh.MeshTags`;
-- store vessel metadata together with the geometry;
-- create nodal `P1` fields for use in DOLFINx models;
-- export vessel fields to ADIOS2 BP format for visualization in ParaView.
+## Installation
 
-## Repository structure
+Use an existing FEniCSx environment with DOLFINx 0.11.0 and a compatible MPI/PETSc/ADIOS2 stack.
 
-```text
-FibMesh/
-├── genfibmesh.py      # Main mesh-generation and vessel-tagging script
-├── draw_points.py     # Random selection utilities for vessel vertices
-└── README.md
+```bash
+conda activate fenicsx-macos
+conda install -c conda-forge python-gmsh numpy scipy trimesh networkx io4dolfinx
 ```
 
-Generated meshes are written to directories following the pattern
+Replace `fenicsx-macos` with the name of your environment. Cloning the environment first is recommended if it is used for other research projects.
 
-```text
-<directory>_<refinement>/
-```
+## Input data
 
-For example:
+The current implementation supports the Sunnybrook LV Hermite template from the [Cardiac Atlas Project](https://www.cardiacatlas.org/sunnybrook-cardiac-data/).
 
-```text
-fib_mesh_1.0/
-```
-
-The generated directory contains the geometry produced by `cardiac-geometriesx`, the additional vessel metadata/tags, and
-
-```text
-vessels.bp
-```
-
-for ParaView visualization.
-
-## Requirements
-
-FibMesh currently relies on the following Python/HPC packages:
-
-- Python 3
-- `cardiac-geometriesx`
-- `dolfinx`
-- `mpi4py`
-- `numpy`
-- ADIOS2/VTX support from the DOLFINx environment
-
-[ParaView](https://www.paraview.org/) is recommended for visualization.
-
-Because DOLFINx and `cardiac-geometriesx` installation details depend on the target system, MPI implementation, and package versions, this repository does not currently prescribe a specific installation command. Refer to the upstream projects for the appropriate installation procedure for your environment.
+Download and extract `scd_capmodels.zip`. The input directory must contain the original `GlobalHermiteParam.exelem` and the corresponding `*.model.exnode` files. STL conversion is not required.
 
 ## Usage
 
-The main script is `genfibmesh.py`.
-
-Display the available options with:
+Generate a family of meshes and their associated microstructure:
 
 ```bash
-python genfibmesh.py --help
+python generate_lv.py \
+    --input /path/to/model_SCD0004101_ao \
+    --output meshes_SCD0004101 \
+    --frame 8 \
+    --h 7 6 5 4 3 2 1 \
+    --order 1 \
+    --fiber-space P_1
 ```
 
-A typical run is:
+Run the generator in serial. Each resolution is generated independently from the same reference geometry. Output subdirectories must not already exist.
 
-```bash
-python genfibmesh.py \
-    --directory fib_mesh \
-    --refinement 1.0 \
-    --blood-fraction 0.15 \
-    --lymphatic-fraction 0.01 \
-    --seed 42
-```
+### Configuration
 
-The same script can also be launched with MPI:
+| Argument | Default | Description |
+| --- | --- | --- |
+| `--frame` | `1` | Cardiac frame (1–20), or `auto-ed` for maximum estimated cavity volume |
+| `--h` | `3` | Target mesh sizes in mm |
+| `--order` | `1` | Mesh geometry order (1 or 2) |
+| `--resolution` | `32` | Reference surface sampling resolution |
+| `--fiber-space` | `P_1` | Microstructure space (`P_1`, `P_2`, `DG_0`) |
+| `--alpha-endo`, `--alpha-epi` | `-60`, `60` | Helix angles in degrees |
+| `--beta-endo`, `--beta-epi` | `0`, `0` | Sheet angles in degrees |
+| `--apex-fraction` | `0.05` | Relative longitudinal extent of the apical cap |
+| `--axis` | `x` | Longitudinal axis (`x` or `z`) |
+| `--units` | `mm` | Output coordinate units (`mm`, `cm`, `m`) |
+| `--mesh-only` | Off | Skip microstructure generation |
+| `--surface-only` | Off | Export only the marked reference surface |
+| `--gui` | Off | Open the Gmsh graphical interface |
 
-```bash
-mpirun -np 4 python genfibmesh.py \
-    --directory fib_mesh \
-    --refinement 1.0 \
-    --blood-fraction 0.15 \
-    --lymphatic-fraction 0.01 \
-    --seed 42
-```
+## Anatomical markers
 
-### Command-line arguments
+| Marker | ID | Topological dimension |
+| --- | ---: | ---: |
+| `MYOCARDIUM` | 1 | 3 |
+| `ENDO` | 2 | 2 |
+| `EPI` | 3 | 2 |
+| `BASE` | 4 | 2 |
 
-| Argument               |                 Default | Description                                                                                 |
-| ---------------------- | ----------------------: | ------------------------------------------------------------------------------------------- |
-| `--directory`          |              `fib_mesh` | Base name of the output directory.                                                          |
-| `--refinement`         |                   `1.0` | Mesh refinement parameter passed as `psize_ref` to `cardiac_geometries.mesh.lv_ellipsoid`.  |
-| `--blood-fraction`     |                  `0.15` | Fraction of global mesh vertices selected as blood-vessel vertices.                         |
-| `--lymphatic-fraction` |                  `0.01` | Fraction of global mesh vertices selected as lymphatic-vessel vertices.                     |
-| `--seed`               | generated automatically | Seed used by NumPy's random generator. Supplying a seed makes the vessel draw reproducible. |
-
-The blood and lymphatic fractions must be non-negative and their sum cannot exceed `1.0`.
-
-## Vessel selection
-
-Vessel vertices are selected randomly without replacement. Therefore, the blood and lymphatic sets are disjoint.
-
-For a mesh with `N` global vertices, the numbers of selected vertices are approximately
+## Output structure
 
 ```text
-N_blood      = round(blood_fraction * N)
-N_lymphatic  = round(lymphatic_fraction * N)
+LV_frame08_h3_P1_mm_x_P_1/
+├── mesh.msh
+├── mesh.xdmf
+├── mesh.h5
+├── geometry.bp/
+├── markers.json
+├── markers_geometry.json
+├── microstructure_geometry.json
+├── microstructure-viz.bp/
+├── laplace.bp/
+├── info.json
+└── info_geometry.json
 ```
 
-The random draw is performed using NumPy's `default_rng`.
+The ADIOS2 checkpoint stores the mesh, markers, microstructure, and harmonic coordinates. Visualization files can be opened in ParaView. Use `Glyph` with `f0`, `s0`, or `n0` as the orientation array, or `Stream Tracer` to inspect fiber trajectories.
 
-When running with MPI, the draw is performed on rank 0 using **global vertex indices** and then broadcast to all ranks. Each process converts the selected global indices to the corresponding locally owned vertices before creating the DOLFINx tags. This keeps the classification consistent across MPI ranks.
-
-## Vessel tags
-
-The vessel classification is stored as a 0-dimensional DOLFINx `MeshTags` object named
-
-```text
-vessels
-```
-
-with the convention:
-
-| Tag | Meaning          |
-| --: | ---------------- |
-| `1` | Blood vessel     |
-| `2` | Lymphatic vessel |
-
-The tags are added to the `cardiac-geometriesx` geometry as additional data and can later be recovered after loading the geometry.
-
-Example:
+## FEniCSx integration
 
 ```python
-from cardiac_geometries import Geometry
 from mpi4py import MPI
+from lv_geometry import Geometry
 
 geo = Geometry.from_folder(
-    comm=MPI.COMM_WORLD,
-    folder="fib_mesh_1.0",
+    MPI.COMM_WORLD,
+    "meshes_SCD0004101/LV_frame08_h3_P1_mm_x_P_1",
 )
 
-vessel_tags = geo.additional_data["vessels"]
-
-blood_vertices = vessel_tags.find(1)
-lymphatic_vertices = vessel_tags.find(2)
+mesh = geo.mesh
+ffun, cfun = geo.ffun, geo.cfun
+f0, s0, n0 = geo.f0, geo.s0, geo.n0
+markers = geo.markers
+dx, ds = geo.dx, geo.ds
 ```
 
-## Nodal vessel fields
+## Validation and limitations
 
-In addition to the `MeshTags`, FibMesh creates three scalar `P1` functions:
+The complete generation and checkpoint readback pipeline has been tested on macOS ARM64 with DOLFINx 0.11.0 for the healthy Sunnybrook LV case `SCD0004101`, using first-order geometry and `P_1` microstructure. Seven mesh sizes (7–1 mm) were generated, ranging from 2,938 to 529,397 tetrahedra, with positive minimum element-quality indicators and nodal orthonormality errors near machine precision.
 
-| Field              | Values        | Meaning                                     |
-| ------------------ | ------------- | ------------------------------------------- |
-| `vessel_type`      | `0`, `1`, `2` | Normal, blood, or lymphatic vertex          |
-| `blood_vessel`     | `0`, `1`      | Blood-vessel indicator at mesh vertices     |
-| `lymphatic_vessel` | `0`, `1`      | Lymphatic-vessel indicator at mesh vertices |
+The microstructure is rule-based rather than experimentally measured. Nodal orthonormality does not imply exact orthonormality inside continuous finite elements. Anatomical orientation and solution convergence require additional validation. The reconstructed geometry is an approximation of the original curved model. An imaging-derived frame is not necessarily a mechanically unloaded or stress-free configuration.
 
-These fields are useful both for visualization and for coupling vascular information to DOLFINx reaction terms.
+The current implementation is specific to the supported LV template. It does not yet provide biventricular generation, AHA segmentation, or mechanical unloading. The loader covers common `Geometry` attributes but is not a complete replacement for every `cardiac-geometriesx` API or file-format version.
 
-For example, a reaction contribution that acts near blood-vessel nodes can be written conceptually as
+## Acknowledgments and references
 
-```python
-def reaction(u, blood_vessel):
-    return base_reaction(u) + source_strength * blood_vessel
-```
+FibMesh builds on the open scientific computing ecosystem and uses geometric input from the Cardiac Atlas Project. Input datasets are distributed separately by their respective providers.
 
-### Important modeling note
-
-`blood_vessel` and `lymphatic_vessel` are continuous `P1` finite-element functions. Their values are exactly `0` or `1` at the corresponding degrees of freedom, but they are **linearly interpolated inside adjacent elements**.
-
-Therefore, when one of these fields multiplies a volumetric reaction term integrated with `dx`, it represents a nodal vascular influence distributed over neighboring finite elements; it is not a mathematical point source or a discontinuous characteristic function.
-
-For models that require truly localized point sources, finite-radius vascular regions, or Dirac-type forcing, a different spatial representation should be used.
-
-## ParaView visualization
-
-FibMesh writes the three nodal fields to
-
-```text
-vessels.bp
-```
-
-using DOLFINx's `VTXWriter`.
-
-Open this file directly in ParaView. The following arrays should appear under **Point Data**:
-
-```text
-vessel_type
-blood_vessel
-lymphatic_vessel
-```
-
-A convenient visualization workflow is:
-
-1. open `vessels.bp`;
-2. color the mesh by `vessel_type`;
-3. use `Threshold` to isolate a vessel class if desired;
-4. use `Glyph` with spheres to emphasize the tagged vertices.
-
-The `vessel_type` convention is:
-
-```text
-0 -> normal vertex
-1 -> blood vessel
-2 -> lymphatic vessel
-```
-
-## Reproducibility
-
-For reproducible vessel distributions, always provide an explicit seed:
-
-```bash
-python genfibmesh.py --seed 42
-```
-
-Running the same mesh configuration with the same vessel fractions and seed produces the same global vessel-index draw.
-
-If `--seed` is omitted, FibMesh generates a seed automatically and prints it at the end of the run. Save this value if the generated realization must be reproduced later.
-
-## Current scope
-
-At the moment, FibMesh is focused on the mesh preprocessing required by my cardiac-fibrosis models, particularly:
-
-- poromechanical simulations;
-- immune/reaction-diffusion models;
-- myocardial fiber information;
-- vascular and lymphatic localization on the computational mesh.
-
-The implementation may evolve together with the requirements of the research models.
-
-## Relationship to cardiac-geometriesx
-
-FibMesh is **based on and depends on `cardiac-geometriesx`** for cardiac geometry generation. The mesh-generation capabilities are not reimplementations of that project; FibMesh adds a thin layer of research-specific preprocessing and metadata for my fibrosis simulations.
-
-If you use this repository, please also consult and cite the relevant `cardiac-geometriesx` work and its upstream dependencies as appropriate for your application.
-
-- [`cardiac-geometriesx`](https://github.com/ComputationalPhysiology/cardiac-geometriesx)
-- [`DOLFINx`](https://github.com/FEniCS/dolfinx)
-
-## Research status
-
-This repository is part of an active PhD research workflow. Interfaces, file formats, defaults, and modeling assumptions may change as the underlying poromechanical and immune models evolve.
-
-If you intend to reuse the code in another project, verify that the mesh conventions, tag definitions, and vessel representation are appropriate for your model.
-
-## License
-
-A license has not yet been specified in this repository. Before redistributing or reusing the code, check the repository's current `LICENSE` file and the licenses of its upstream dependencies.
+- [Cardiac Atlas Project — Sunnybrook Cardiac Data](https://www.cardiacatlas.org/sunnybrook-cardiac-data/)
+- [Gmsh](https://gmsh.info/)
+- [FEniCSx](https://fenicsproject.org/)
+- [io4dolfinx](https://scientificcomputing.github.io/io4dolfinx/)
+- [cardiac-geometriesx](https://github.com/ComputationalPhysiology/cardiac-geometriesx) — inspiration for the geometry interface and checkpoint organization.
